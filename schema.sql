@@ -730,3 +730,23 @@ CROSS JOIN LATERAL (SELECT l.m[1] AS url) u
 CROSS JOIN LATERAL unnest(host_suffixes(substring(u.url from '^[A-Za-z]+://([^/:?#]+)'))) AS s(suffix)
 JOIN state_outlet_id i ON i.kind = 'host' AND i.value = s.suffix
 JOIN state_outlet o ON o.id = i.outlet_id;
+
+-- News broadcast (specs/001-broadcast.md). One row per story a bulletin
+-- considered: kept stories have a segment, dropped ones carry why in
+-- `dropped` and no segment. Pick reads kept rows to skip a story aired in
+-- the last 6 h; playout stamps aired_at the first time a segment plays.
+CREATE TABLE IF NOT EXISTS broadcast_story (
+    id          BIGSERIAL   PRIMARY KEY,
+    bulletin_at TIMESTAMPTZ NOT NULL,
+    skey        TEXT        NOT NULL,
+    headline    TEXT,
+    country     TEXT,
+    outlets     INT         NOT NULL,
+    sources     JSONB       NOT NULL DEFAULT '[]',  -- [{url, site, title, text}]
+    script      JSONB       NOT NULL DEFAULT '[]',  -- kept sentences [{text, src}]
+    dropped     JSONB       NOT NULL DEFAULT '[]',  -- [{text, src, reason}], or [{reason}] for the story
+    segment     TEXT,
+    aired_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS broadcast_story_skey ON broadcast_story (skey, bulletin_at);
+CREATE INDEX IF NOT EXISTS broadcast_story_bulletin ON broadcast_story (bulletin_at);
