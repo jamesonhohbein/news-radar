@@ -4,3 +4,11 @@ pyahocorasick>=2.1
 pyarrow>=17
 duckdb>=1.1
 pytz>=2024.1   # duckdb needs it to return timestamptz values
+# News broadcast (specs/001-broadcast.md). Install torch from the CPU index
+# first so kokoro does not pull the CUDA build:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch
+trafilatura>=2.0
+kokoro>=0.9.4
+soundfile>=0.12
+pillow>=10
+pytest>=8
