@@ -1,0 +1,9 @@
+[Unit]
+Description=news-radar bulletin every 15 minutes, 5 min after ingest
+
+[Timer]
+# Ingest and headlines run at *:03/15.
+OnCalendar=*:08/15
+
+[Install]
+WantedBy=timers.target
