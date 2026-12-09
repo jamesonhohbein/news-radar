@@ -1,6 +1,6 @@
 # 001: News broadcast, a private AI news channel on the TV
 
-Status: Proposed 2026-12-08 (chat:38f57cde). Not agreed.
+Status: Landed 2026-12-08, taken off air 2026-12-09 (chat:38f57cde): it worked, but Jameson would not watch it. Code kept as a base for other live channels.
 Tier: T1 (no trigger: LAN only, local models, no guard or chat-path change, lives in the existing news-radar repo, one additive table)
 Work package: #1892
 
@@ -152,3 +152,4 @@ Results:
 - NB-9: pass. Window 22:42:47 to 23:14:47, after the playout restart and with no further restart: 192 checks every 10 s, newest segment at most 4 s old. It spans two bulletin switches (22:57:26 and 23:11:54). volumedetect on 30 s captures: max -8.9 dB (22:37) and -8.3 dB (23:15).
 - NB-10: pass. A fresh subagent, given only 20 frames (19 distinct live cards across three bulletins plus the stall card) and the failure conditions, found no failures. Its non-failing notes: one story about Microsoft's CEO is labelled INDIA (its source was bignewsnetwork.com; the country label is a location, not the story's subject, a known limit); two headlines read awkwardly or vaguely; the stall time wraps between "10:32" and "PM PST".
 - NB-11: his, open.
+- Off air 2026-12-09: NB-11 not run, Jameson dropped the channel (boring, cannot compete with on demand). Units disabled and unlinked, `news-radar-hls` container and the Jellyfin tuner removed. To revive: symlink and enable the units in `systemd/`, `docker compose --profile broadcast up -d hls`, re-add the tuner.
