@@ -49,6 +49,27 @@ PORT=3087 HOSTNAME=127.0.0.1 npm run start   # or systemd/news-radar-web.service
 positron, no key). `/api/anomaly`, `/api/events/top` and
 `/api/attention/daily` are the page's only data paths and are plain JSON.
 
+## Broadcast
+
+A "News" channel for Jellyfin Live TV (`specs/001-broadcast.md`). Every 15
+minutes `broadcast.py build` picks the top world stories, fetches their
+articles, has `qwen3:14b` (through the llm-gateway on :11434) write a short
+script, drops any sentence whose numbers or names are not in the sources,
+and renders a title card plus a Kokoro voice track into one mp4 per story.
+`broadcast.py playout` loops the newest bulletin as a continuous HLS stream.
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # before requirements.txt
+docker compose --profile broadcast up -d hls   # nginx serving the HLS dir on :3088
+systemctl --user enable --now news-radar-playout.service news-radar-broadcast.timer
+```
+
+`NEWSRADAR_BROADCAST_DIR` sets where bulletins and `hls/` live (default
+`data/broadcast`); set it in a systemd drop-in for both units. The `hls`
+service publishes no port: join it to the media server's docker network in
+`docker-compose.override.yml` and add `http://news-radar-hls:3088/news.m3u`
+as an M3U tuner in Jellyfin. Tests: `.venv/bin/pytest tests/test_broadcast.py`.
+
 ## What is in the database
 
 | Table | Holds |
