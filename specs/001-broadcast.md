@@ -131,3 +131,24 @@ Check `journalctl --user -u news-radar-broadcast -n 50` and `docker exec jellyfi
 - Rollback: `systemctl --user disable --now news-radar-broadcast.timer news-radar-playout`, `docker compose --profile broadcast rm -sf hls`, delete the Jellyfin tuner, revert the merge and redeploy; the table can stay.
 
 ## Execution notes
+
+Executed 2026-12-08 on branch `broadcast` (#1892).
+
+Deviations, each accepted by the coordinator at a checkpoint:
+
+- HLS server: a host server bound to the docker bridge address (192.168.0.1:3088) was unreachable from the Jellyfin container because ufw on hog drops container-to-host traffic (jellyfin also timed out on 192.168.0.1:22 and :8096). It is replaced by the nginx container `news-radar-hls` (compose profile `broadcast`, no published port), which serves the HLS dir read-only and joins `loungeit_media-net` through the gitignored compose override. That is narrower than the bridge bind and needs no sudo or ufw change. Details, Validation, Rollback and the After diagram are amended to match.
+- Refill rule: when fewer than 3 stories are new (outside the 6 h skip), the bulletin is topped up to 6 with kept stories built in the last 2 h. Their segments are reused (hardlinked), so their cards keep the original build time and are never relabelled as fresh. Recorded in Behaviour. No refill has been needed yet: every live run found 6 new stories.
+- Source URLs: `mention` has no URL column, so a story's sources come from `event.url` of the events whose normalised title is the story key, distinct sites first, at most 3.
+- The written headline is claim-checked like the script (numbers and names against all sources) and falls back to the first source's own title.
+- Playout timeline: each story's audio ran a few ms past its probed duration, so the HLS muxer rewrote audio DTS at every boundary. A 0.1 s gap between stories removed it (playout restarted at 22:42 to take it). ffmpeg still logs one "Packet corrupt" line per boundary: a continuity-counter jump on the first packet of each fed story. The packet is kept and the stream plays through; cosmetic.
+- NB-10 stall frame: produced by a scratch playout with `stall_minutes=0` writing to `/tmp/nb10/scratch` (never the live HLS dir or the tuner), reading the live bulletins, run 45 s and deleted. This replaced pausing the timer for over an hour.
+- Open question 4: option A. `keyed api jellyfin` holds the admin key, so the M3U tuner (`http://news-radar-hls:3088/news.m3u`, stream sharing on, no guide data) was added through the API; Jellyfin lists the "News" channel.
+- Host specifics stay out of the repo: `NEWSRADAR_BROADCAST_DIR=/mnt/fast/appdata/news-radar` comes from `broadcast.conf` drop-ins for the build and playout units. The officers registry has caller `news-broadcast` (officers db95cda).
+
+Results:
+
+- NB-1 to NB-7: `.venv/bin/pytest tests/test_broadcast.py`, 15 passed.
+- NB-8: pass. Timer runs at 22:38, 22:53 and 23:08 each wrote a 6-story bulletin (8, 9 and 10 candidates tried); a manual first run at 22:31 also wrote 6. `egress.llm_call` shows 6 qwen3:14b calls per run under unit `news-radar-broadcast.service`, one invocation id each, matching the registry entry `news-broadcast`. No story key aired in two bulletins. Across the 4 bulletins the claim check kept 156 sentences and dropped 28.
+- NB-9: pass. Window 22:42:47 to 23:14:47, after the playout restart and with no further restart: 192 checks every 10 s, newest segment at most 4 s old. It spans two bulletin switches (22:57:26 and 23:11:54). volumedetect on 30 s captures: max -8.9 dB (22:37) and -8.3 dB (23:15).
+- NB-10: pass. A fresh subagent, given only 20 frames (19 distinct live cards across three bulletins plus the stall card) and the failure conditions, found no failures. Its non-failing notes: one story about Microsoft's CEO is labelled INDIA (its source was bignewsnetwork.com; the country label is a location, not the story's subject, a known limit); two headlines read awkwardly or vaguely; the stall time wraps between "10:32" and "PM PST".
+- NB-11: his, open.
