@@ -37,6 +37,9 @@ def feed_cmd(seg: Path, offset: float) -> list[str]:
             "-f", "mpegts", "pipe:1"]
 
 
+GAP = 0.1  # seconds between stories on the timeline
+
+
 class Playout:
     def __init__(self, base: Path, conn_factory=None, stall_minutes: float = STALL_MINUTES):
         self.base = base
@@ -66,7 +69,9 @@ class Playout:
         if rc != 0:
             log.warning("feed of %s exited %s", seg, rc)
             time.sleep(1)
-        self.offset += dur
+        # A story's audio runs a few ms past its probed duration; the gap
+        # keeps the next story's timestamps strictly after it.
+        self.offset += dur + GAP
 
     def stall_segment(self, since: datetime | None) -> Path:
         stamp = build.local_time(since).split(",")[0] if since else "unknown"
