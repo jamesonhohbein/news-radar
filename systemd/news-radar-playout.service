@@ -1,0 +1,14 @@
+[Unit]
+Description=news-radar: continuous HLS playout of the newest bulletin (specs/001-broadcast.md)
+After=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/dev/homelab/news-radar
+# NEWSRADAR_BROADCAST_DIR comes from a local drop-in (broadcast.conf).
+ExecStart=%h/dev/homelab/news-radar/.venv/bin/python broadcast.py playout
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
