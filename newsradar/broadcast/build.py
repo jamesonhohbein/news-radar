@@ -87,7 +87,11 @@ def build_story(conn, at: datetime, c: dict, out_dir: Path, voice, *, writer=wri
         log.warning("writer failed on %s: %s", c["skey"][:60], exc)
         return None
     verdict = check.judge_story(w["sentences"], sources)
-    headline = w["headline"] or (sources[0].get("title") or c["skey"])
+    # The written headline faces the same number and name check as the
+    # script, against all sources; failing that, the first source's own title.
+    headline = w["headline"]
+    if not headline or check.check_sentence(headline, "\n".join(s["text"] for s in sources)):
+        headline = sources[0].get("title") or c["skey"]
     country = pick_country(w["country"], c.get("country") or "", sources)
     log.info("story %s: kept %d dropped %d", headline[:60], len(verdict["script"]),
              sum(1 for d in verdict["dropped"] if "text" in d))
