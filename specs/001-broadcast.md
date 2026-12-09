@@ -1,0 +1,131 @@
+# 001: News broadcast, a private AI news channel on the TV
+
+Status: Proposed 2026-12-08 (chat:38f57cde). Not agreed.
+Tier: T1 (no trigger: LAN only, local models, no guard or chat-path change, lives in the existing news-radar repo, one additive table)
+Work package: #1892
+
+## Summary
+
+A new channel called "News" appears in Jellyfin's Live TV on the living room TV and plays a rolling news bulletin around the clock. Every 15 minutes the system takes the most-covered stories from the GDELT data news-radar already collects, reads a few of the actual articles behind each one, and has a local model write a short anchor script from them. A checker then removes any sentence whose numbers or names do not appear in the articles, a local voice reads what is left, and each story plays over a simple title card naming its sources. This is wanted because news-radar sees what the world's press is covering but today you can only look at it on a map, and you asked for something you can watch like a news show. It stays inside the house and runs on models on hog, so a wrong sentence costs nothing beyond your attention.
+
+## Review
+
+- **Changes for you:** a "News" channel in Jellyfin Live TV (SHIELD and any Jellyfin client), refreshed every 15 min; each story is 45 to 90 s with an "AI-written" badge and a spoken and printed source list.
+- **Why T1:** LAN only, ollama through the gateway, no new repo, additive table only.
+- **Defaults taken:** see Open questions; the main ones are qwen3:14b as the writer, Kokoro as the voice, six stories per bulletin, and world news only (no local news yet).
+- **Your tests:** NB-11, watch the channel on the living room TV for a few minutes.
+
+## Behaviour
+
+- Every 15 minutes, after GDELT ingest, a new bulletin is built: the six stories with the most distinct outlets in the last 2 h, skipping any story aired in the previous 6 h unless its outlet count has doubled since.
+- For each story, up to three source articles are fetched and their text extracted. A story with no readable article text is skipped.
+- The local model writes 4 to 8 sentences per story using only that text, each sentence tagged with the article it came from.
+- A deterministic checker drops any sentence containing a number, or a capitalised name, that does not appear in its cited article. A story left with fewer than two sentences is dropped. Dropped sentences are logged with the reason.
+- Each story is voiced and shown over a 1080p card: headline, country, the outlets it came from, the time it was built, and an "AI-written from N sources" badge. The anchor closes each story with "Reporting from" and the outlet names.
+- Playback never stops: the channel keeps looping the newest complete bulletin and switches to a new one at a story boundary. If no bulletin has been built in the last hour, the card says so ("News feed stalled since HH:MM") instead of replaying stale news as if it were current.
+- Nothing leaves hog except the article fetches news-radar already makes for headlines. The stream is reachable only by Jellyfin, not the LAN at large and not the internet.
+
+## Architecture
+
+### Before
+
+```mermaid
+flowchart LR
+  GDELT[GDELT 2.0 every 15 min] --> Ingest[ingest.py] --> DB[(event, mention, story)]
+  DB --> Head[headlines.py] --> DB
+  DB --> Web[map web :3087]
+```
+
+### After
+
+```mermaid
+flowchart LR
+  GDELT[GDELT 2.0 every 15 min] --> Ingest[ingest.py] --> DB[(event, mention, story)]
+  DB --> Head[headlines.py] --> DB
+  DB --> Web[map web :3087]
+  DB --> Pick[broadcast build: top_stories pick]
+  Pick --> Fetch[fetch + extract article text]
+  Fetch --> Write[writer: qwen3:14b via llm-gateway]
+  Write --> Check[claim check, deterministic]
+  Check --> TTS[Kokoro TTS on CPU]
+  Check --> Card[title card render]
+  TTS --> Seg[story segment mp4]
+  Card --> Seg
+  Seg --> BS[(broadcast_story)]
+  Seg --> Play[playout: continuous HLS]
+  Play --> JF[Jellyfin Live TV M3U tuner] --> TV[SHIELD on the living room TV]
+```
+
+## One-way doors
+
+Additive only: a new `broadcast_story` table in the news-radar database (what aired, when, its sources and its dropped sentences) and a new Jellyfin tuner entry. Nothing existing changes shape.
+
+## Open questions
+
+Defaults taken; the approval (or no veto) answers them.
+
+1. Writer model. A) qwen3:14b through the gateway, one call per story, about 6 calls per 15 min on the 3060 (default). B) qwen3:8b, faster and lighter on the GPU, noticeably flatter copy.
+2. Voice. A) Kokoro-82M on CPU, Apache 2.0, no GPU contention (default). B) Chatterbox on GPU, more expressive, competes with ollama for the 3060.
+3. Scope of news. A) World top stories only, as news-radar ranks them (default). B) Add a Whatcom/Washington block each bulletin; needs a local source news-radar does not have yet, so a later spec.
+4. Getting the channel into Jellyfin. A) Add the M3U tuner through Jellyfin's API with an existing keyed tool if one holds an admin key (default). B) If none exists, one "Your hands" step: Jellyfin Dashboard, Live TV, Tuner Devices, add M3U Tuner with the URL the executor gives.
+
+## Not in scope
+
+- Any public stream, upload or publishing; that is option C and needs its own T2 spec.
+- Video beyond a static card per story (no avatars, maps, B-roll).
+- Local or regional news sources.
+- A browser player or a news.jameson.casa page.
+- Model-based fact checking; the checker is deterministic by design.
+
+## Implementation
+
+What follows is for the executor.
+
+## Details
+
+- Story pick: `top_stories(2, 20)` in `schema.sql:261` returns `skey` (normalised title), `rep` (representative event id) and `outlets`. Source URLs for a story are the `mention` rows of the events sharing that `skey`; prefer distinct `site`s, cap 3.
+- Article fetch: follow `headlines.py` conventions (UA string, 10 s timeout) but cap at 2 MB and extract body text with `trafilatura` (Apache 2.0, add to requirements.txt). Store extracted text in `broadcast_story.sources`; no separate cache table.
+- Writer: POST `http://127.0.0.1:11434/api/chat` (llm-gateway, not ollama's :11437), `format: json`, `think: false`, temperature 0.3. Output `{headline, country, sentences: [{text, src}]}`. Prompt forbids any fact not in the supplied text and forbids opinion words. Register the caller in `~/dev/officers-workguard/registry/llm-callers.yaml` as `news-broadcast`, kind scheduled, channel ollama, unit `news-radar-broadcast.service`, no `class`.
+- Claim check (`newsradar/broadcast/check.py`): numbers matched after normalising (`1,200` = `1200`, words "two".."twelve" to digits); names = runs of capitalised tokens not at sentence start, matched case-insensitively as substrings of the cited article. Sentence-initial capitalised words are ignored unless they are part of a multi-token run.
+- TTS: `kokoro` pip package, voice `af_heart` or the clearest US news-style voice at test time, 24 kHz, CPU only (`CUDA_VISIBLE_DEVICES=`).
+- Card: Pillow, 1920x1080, dark background, headline wrapped to at most 3 lines with font shrink, sources line, country, build time in Pacific, badge bottom right. Segment: `ffmpeg -loop 1 -i card.png -i voice.wav -c:v libx264 -tune stillimage -c:a aac -shortest`, 1 s pad each side.
+- Playout: `news-radar-playout.service`, a Python loop feeding segment files in order into one long-running ffmpeg over a pipe as MPEG-TS, ffmpeg writing HLS (`-hls_time 4 -hls_list_size 15 -hls_flags delete_segments`) to `/mnt/fast/appdata/news-radar/hls/`. A tiny static server serves that dir bound only to the docker bridge address Jellyfin's container reaches (check `docker inspect jellyfin`), port 3088. The loop re-reads the newest complete bulletin manifest at each story boundary; the stall card is rendered when the manifest is over 60 min old.
+- Bulletins: `/mnt/fast/appdata/news-radar/bulletins/<iso>/` with `manifest.json` written last (atomic rename); keep the last 8, delete older.
+- Jellyfin tuner URL: an `.m3u` file with one entry, `#EXTINF:-1 tvg-id="news" tvg-name="News",News` then the HLS URL.
+
+## Plan
+
+1. Schema: add `broadcast_story` (bulletin_at, skey, headline, country, outlets, sources jsonb, script jsonb, dropped jsonb, segment path, aired_at) to `schema.sql`, apply. Tests NB-1.
+2. Pick and fetch: `newsradar/broadcast/pick.py`, `fetch.py`. Tests NB-1, NB-2.
+3. Writer and claim check: `newsradar/broadcast/write.py`, `check.py`, registry entry in officers. Tests NB-3, NB-4, NB-5.
+4. Voice, card, segment: `newsradar/broadcast/voice.py`, `card.py`, `segment.py`. Tests NB-6, NB-7.
+5. Build entry point `broadcast.py build` and `news-radar-broadcast.{service,timer}` (OnCalendar every 15 min, offset 5 min after ingest). Test NB-8.
+6. Playout and static server: `broadcast.py playout`, `news-radar-playout.service`, `news-radar-hls.service`. Tests NB-9, NB-10.
+7. Jellyfin tuner per Open question 4, guide data off. Test NB-11.
+8. ARCHITECTURE.md gets the After diagram; README gains a Broadcast section. no test (docs).
+
+## Tests
+
+Run with `.venv/bin/pytest tests/test_broadcast.py`.
+
+- NB-1: pick skips a story aired in the last 6 h and re-admits it when its outlet count has doubled.
+- NB-2: fetch extracts body text from a saved HTML fixture and skips a story whose sources all fail.
+- NB-3: check drops a sentence whose number is absent from its cited article and keeps one whose number appears as "1,200" vs "1200".
+- NB-4: check drops a sentence naming a person absent from the article and keeps one naming a person present.
+- NB-5: a story with fewer than two surviving sentences is dropped and its reasons are recorded in `dropped`.
+- NB-6: card renders 1920x1080 and a 200-character headline fits in 3 lines without leaving the frame.
+- NB-7: segment duration equals voice duration plus 2 s within 0.2 s.
+- NB-8 [agent-live]: on the live system, three consecutive timer runs each write a complete bulletin with at least 3 stories, and the gateway ledger shows their calls under unit `news-radar-broadcast.service` as registered caller `news-broadcast`.
+- NB-9 [agent-live]: the HLS playlist's newest segment is under 15 s old at every check over 30 min spanning a bulletin switch, and `ffmpeg volumedetect` on a 30 s capture shows max volume above -20 dB.
+- NB-10 [agent-live]: visual. Capture 4 frames from the live HLS (two stories, one bulletin switch, one stall card forced by pausing the timer). A fresh subagent given only the frames and these conditions judges them; it fails if any text is clipped or leaves the frame, the AI-written badge or sources line is missing, the headline is unreadable at 1080p, two cards overlap, or the stall card shows a build time instead of the stall message. Verdict goes in Execution notes.
+- NB-11 [his]: on the living room TV, Jellyfin, Live TV, "News": playback starts within 10 s, the voice is intelligible, and the stories are from today.
+
+## Validation
+
+Check `journalctl --user -u news-radar-broadcast -n 50` and `curl -s http://<bridge-ip>:3088/live.m3u8` after deploy.
+
+- Pass: a bulletin every 15 min in the journal with stories kept and sentences dropped counted; the playlist lists fresh segments; NB-8 to NB-10 pass. Failure: a build with 0 stories two runs running, a playlist older than 1 min, or calls showing under "Unregistered callers".
+- Freshness: `SELECT max(bulletin_at) FROM broadcast_story` is within 20 min of now. Failure: older than an hour (the stall card should then be on air).
+- Rollback: `systemctl --user disable --now news-radar-broadcast.timer news-radar-playout news-radar-hls`, delete the Jellyfin tuner, revert the merge and redeploy; the table can stay.
+
+## Execution notes
