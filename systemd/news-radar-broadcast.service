@@ -1,0 +1,13 @@
+[Unit]
+Description=news-radar: build one news bulletin (specs/001-broadcast.md)
+After=docker.service llm-gateway.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/dev/homelab/news-radar
+# Kokoro stays on CPU; the GPU belongs to ollama behind the gateway.
+Environment=CUDA_VISIBLE_DEVICES=
+# NEWSRADAR_BROADCAST_DIR comes from a local drop-in (broadcast.conf).
+ExecStart=%h/dev/homelab/news-radar/.venv/bin/python broadcast.py build
+Nice=10
+TimeoutStartSec=14min

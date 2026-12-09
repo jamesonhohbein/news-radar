@@ -1,6 +1,7 @@
 # Architecture
 
-Updated to `specs/archive.md` After (on top of `specs/state-youtube.md`).
+Updated to `specs/001-broadcast.md` After (on top of `specs/archive.md` and
+`specs/state-youtube.md`).
 Earlier specs predate the diagram policy; the adapters box stands for every
 source under `newsradar/`.
 
@@ -45,4 +46,17 @@ flowchart LR
   Arch --> Duck[archive.py query, DuckDB views] --> Lens
   Events --> Dump[nightly pg_dump] --> Borg[borg]
   Arch -- .backup-tier root --> Borg
+  Events --> Pick[broadcast build every 15 min: top_stories pick]
+  Pick --> Fetch[fetch + extract article text]
+  Fetch --> Write[writer: qwen3:14b via llm-gateway]
+  Write --> Check[claim check, deterministic]
+  Check --> TTS[Kokoro TTS on CPU]
+  Check --> Card[title card render]
+  TTS --> Seg[story segment mp4 + manifest]
+  Card --> Seg
+  Seg --> BS[(broadcast_story)]
+  Seg --> Play[playout: one continuous HLS stream]
+  Play --> HLSDir[(hls/ live.m3u8 + news.m3u)]
+  HLSDir --> Nginx[news-radar-hls nginx container<br/>media network, no published port]
+  Nginx --> JF[Jellyfin Live TV M3U tuner] --> TV[SHIELD on the living room TV]
 ```
